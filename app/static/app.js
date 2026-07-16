@@ -19,7 +19,7 @@ const ICONS = {
   trash: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4V2.8h4V4M4 4.5l.6 9a1 1 0 001 .9h4.8a1 1 0 001-.9l.6-9"/></svg>',
   system: '<svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5h6M10 13.5v3"/></svg>',
   sun: '<svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4"/></svg>',
-  moon: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 11.5A6.5 6.5 0 018.5 4a6.5 6.5 0 100 12 6.5 6.5 0 007.5-4.5z"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
 };
 
 const viewLibrary = $("view-library");
@@ -200,7 +200,9 @@ async function refreshJobs() {
     card.tabIndex = 0;
     card.addEventListener("click", () => openEditor(job.id));
     card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEditor(job.id); }
+      if ((e.key === "Enter" || e.key === " ") && e.target === card) {
+        e.preventDefault(); openEditor(job.id);
+      }
     });
 
     const top = document.createElement("div");
@@ -269,11 +271,16 @@ async function refreshJobs() {
 /** Create a project from a media file + optional subtitle files, then open it.
     With no subtitles the project starts with one blank track. */
 async function createProject(media, subs = []) {
+  // Reachable from the editor (sidebar "+"), so protect unsaved edits first.
+  if (!(await confirmLeaveEditor())) return;
+  const inLibrary = !viewLibrary.hidden;
   const status = $("upload-status");
-  status.hidden = false;
-  status.textContent = subs.length
-    ? `Loading “${media.name}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`
-    : `Setting up “${media.name}”…`;
+  if (inLibrary) {
+    status.hidden = false;
+    status.textContent = subs.length
+      ? `Loading “${media.name}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`
+      : `Setting up “${media.name}”…`;
+  }
   const form = new FormData();
   form.append("file", media);
   for (const s of subs) form.append("subtitle", s);
@@ -283,8 +290,8 @@ async function createProject(media, subs = []) {
     await refreshJobs();
     openEditor(job.id);
   } catch (err) {
-    status.hidden = false;
-    status.textContent = `Couldn't create project: ${err.message}`;
+    status.hidden = true;
+    toast(`Couldn't create project: ${err.message}`); // visible from any view
   }
 }
 
@@ -374,8 +381,8 @@ const ed = {
   dirty: false,
   editGen: 0, // bumped on every edit — lets an in-flight save detect newer edits
   lastSavedAt: null,
-  pollTimer: null,
   activeIndex: -1,
+  speech: null, // voiced regions [{start,end}] detected from the media, or null
 };
 
 function activeTrack() {
@@ -596,20 +603,27 @@ function setDirty(v) {
   if (v) scheduleAutosave();
 }
 
-async function showLibrary() {
-  if (ed.dirty) {
-    if ($("autosave-toggle").checked) {
-      if (!(await flushEdits())
-          && !(await uiConfirm("Could not save your edits",
-            "Leave anyway and discard them?", "Discard & leave", true))) return;
-    } else if (!(await uiConfirm("Unsaved caption edits",
-        "Auto-save is off. Discard the changes on this track?", "Discard", true))) {
-      return;
-    }
+/** Save-or-discard guard before leaving the current project. Returns false if
+    the user cancels. Shared by every path that abandons the open editor. */
+async function confirmLeaveEditor() {
+  if (!ed.jobId || !ed.dirty) return true;
+  if ($("autosave-toggle").checked) {
+    if (!(await flushEdits())
+        && !(await uiConfirm("Could not save your edits",
+          "Leave anyway and discard them?", "Discard & leave", true))) return false;
+  } else if (!(await uiConfirm("Unsaved caption edits",
+      "Auto-save is off. Discard the changes on this track?", "Discard", true))) {
+    return false;
   }
   clearTimeout(autosaveTimer);
   setDirty(false);
-  clearTimeout(ed.pollTimer);
+  return true;
+}
+
+async function showLibrary() {
+  if (!(await confirmLeaveEditor())) return;
+  clearTimeout(autosaveTimer);
+  setDirty(false);
   ed.jobId = null;
   const player = $("player");
   player.pause();
@@ -656,6 +670,10 @@ async function openEditor(jobId) {
     player.src = mediaUrl;
     player.load(); // force the fetch even while visually hidden
   }
+
+  // Voice detection powers smart caption insertion; runs in the background.
+  ed.speech = null;
+  detectSpeechForJob(jobId, mediaUrl);
 
   renderEditorHeader();
   renderTrackBar();
@@ -1090,7 +1108,7 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
   el.className = "seg-trim" + (locked ? " locked" : "");
   el.title = locked
     ? "Reviewed — timing locked (click to seek)"
-    : "Drag the purple markers to set start/end · click to seek · ⌥-drag slides this + all following captions · striped = neighboring caption's space";
+    : "Drag the purple markers to set start/end · double-click a green voice zone to snap to it · click to seek · ⌥-drag slides this + all following captions · striped = neighboring caption's space";
   const blockL = document.createElement("div");
   const blockR = document.createElement("div");
   blockL.className = blockR.className = "trim-block";
@@ -1106,7 +1124,9 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
   const tip = document.createElement("div");
   tip.className = "trim-tip";
   tip.hidden = true;
-  el.append(blockL, blockR, sel, hStart, hEnd, ph, tip);
+  const speechLayer = document.createElement("div");
+  speechLayer.className = "trim-speech";
+  el.append(speechLayer, blockL, blockR, sel, hStart, hEnd, ph, tip);
 
   // Free space is bounded by the neighbors — read them live so edits to the
   // rows above/below are respected immediately.
@@ -1145,7 +1165,20 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
     blockR.style.left = `${rs.toFixed(3)}%`;
     blockR.style.width = `${(100 - rs).toFixed(3)}%`;
   };
-  const refresh = () => { computeWindow(); layout(); };
+  const drawSpeech = () => {
+    speechLayer.innerHTML = "";
+    if (!ed.speech) return;
+    for (const r of ed.speech) {
+      if (r.end <= lo || r.start >= hi) continue;
+      const a = Math.max(r.start, lo), b = Math.min(r.end, hi);
+      const m = document.createElement("div");
+      m.className = "trim-voice";
+      m.style.left = pct(a);
+      m.style.width = `${Math.max(0, pctNum(b) - pctNum(a)).toFixed(3)}%`;
+      speechLayer.append(m);
+    }
+  };
+  const refresh = () => { computeWindow(); layout(); drawSpeech(); };
   refresh();
 
   const timeAt = (clientX) => {
@@ -1260,6 +1293,28 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
   el.addEventListener("pointerup", endDrag);
   el.addEventListener("pointercancel", endDrag);
   el.addEventListener("lostpointercapture", endDrag);
+
+  // Double-click a voiced (green) region → snap start/end to that region,
+  // clamped so it never overlaps a neighbor.
+  el.addEventListener("dblclick", (e) => {
+    if (locked || !ed.speech) return;
+    const t = timeAt(e.clientX);
+    const r = ed.speech.find((z) => t >= z.start - 0.03 && t <= z.end + 0.03);
+    if (!r) return;
+    e.preventDefault();
+    const { aLo, aHi } = bounds();
+    const s = Math.max(r.start, aLo), en = Math.min(r.end, aHi);
+    if (en - s < MIN_LEN) return;
+    seg.start = Math.round(s * 1000) / 1000;
+    seg.end = Math.round(en * 1000) / 1000;
+    startIn.value = fmtTime(seg.start); startIn.classList.remove("invalid");
+    endIn.value = fmtTime(seg.end); endIn.classList.remove("invalid");
+    setDirty(true);
+    refresh();
+    const rows = $("segments").children;
+    for (const n of [i - 1, i + 1]) if (rows[n] && rows[n]._trim) rows[n]._trim.refresh();
+    $("player").currentTime = seg.start;
+  });
 
   row._trim = {
     refresh,
@@ -1423,25 +1478,39 @@ function autosize(textarea) {
   textarea.style.height = `${textarea.scrollHeight}px`;
 }
 
+const round3 = (x) => Math.round(x * 1000) / 1000;
+
 function insertAfter(i) {
   const cur = ed.segments[i];
   const next = ed.segments[i + 1];
-  const start = cur ? cur.end : 0;
-  const end = next ? Math.min(start + 2, next.start) : start + 2;
-  ed.segments.splice(i + 1, 0, { start, end: Math.max(end, start + 0.5), text: "" });
+  const base = cur ? cur.end : 0;
+  let start = base;
+  let end = next ? Math.min(base + 2, next.start) : base + 2;
+  // Snap to the next voiced region if one fits before the following caption.
+  const r = speechForInsert(base);
+  if (r) {
+    const rs = Math.max(r.start, base);
+    const re = next ? Math.min(r.end, next.start) : r.end;
+    if (re - rs >= 0.3) { start = rs; end = re; }
+  }
+  ed.segments.splice(i + 1, 0, { start: round3(start), end: round3(Math.max(end, start + 0.5)), text: "" });
   setDirty(true);
   renderSegments();
   const rows = $("segments").children;
   if (rows[i + 1]) rows[i + 1].querySelector(".seg-text").focus();
 }
 
-/** First caption on an empty track — anchored at the current playhead. */
+/** First caption on an empty track — snapped to the voiced region at the
+    playhead if voice detection found one, else a 2s span at the playhead. */
 function addFirstCaption() {
   const player = $("player");
   const t = player.currentTime || 0;
-  const dur = player.duration;
-  const end = isFinite(dur) ? Math.min(t + 2, dur) : t + 2;
-  ed.segments.push({ start: Math.round(t * 1000) / 1000, end: Math.max(end, t + 0.5), text: "" });
+  let start = t, end;
+  const r = speechForInsert(t);
+  if (r) { start = r.start; end = r.end; }
+  else { const dur = player.duration; end = isFinite(dur) ? Math.min(t + 2, dur) : t + 2; }
+  end = Math.max(end, start + 0.5);
+  ed.segments.push({ start: round3(start), end: round3(end), text: "" });
   setDirty(true);
   renderSegments();
   const row = $("segments").children[0];
@@ -1582,6 +1651,102 @@ async function exportCaptions(format) {
   document.body.append(a);
   a.click();
   a.remove();
+}
+
+/* ---------------- voice-activity detection ----------------
+   Decode the media once (Web Audio), build an energy envelope, and derive
+   voiced regions. Used to auto-select start/end when inserting a caption and
+   drawn faintly on trim bars. Pure client-side; no server, no dependencies. */
+
+const speechCache = new Map(); // jobId -> intervals | null (null = unavailable)
+
+function computeSpeech(audio) {
+  const sr = audio.sampleRate;
+  const data = audio.getChannelData(0);
+  const frame = Math.max(1, Math.round(sr * 0.02)); // 20ms frames
+  const n = Math.floor(data.length / frame);
+  if (n < 2) return [];
+  // Cap total sample reads (~4M) so the RMS pass never freezes the main
+  // thread on long media — subsample within each frame by `stride`.
+  const stride = Math.max(1, Math.floor(data.length / 4_000_000));
+  const rms = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0, cnt = 0; const base = i * frame;
+    for (let j = 0; j < frame; j += stride) { const v = data[base + j]; sum += v * v; cnt++; }
+    rms[i] = Math.sqrt(sum / cnt);
+  }
+  const sorted = Float32Array.from(rms).sort();
+  const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] || 0;
+  const floor = pct(0.2), loud = pct(0.95);
+  const thr = Math.max(floor + (loud - floor) * 0.15, floor * 1.8, 1e-4);
+  const dt = frame / sr;
+  const raw = [];
+  let start = -1;
+  for (let i = 0; i < n; i++) {
+    const voiced = rms[i] > thr;
+    if (voiced && start < 0) start = i;
+    else if (!voiced && start >= 0) { raw.push([start * dt, i * dt]); start = -1; }
+  }
+  if (start >= 0) raw.push([start * dt, n * dt]);
+  // Bridge short gaps between voiced runs, drop tiny blips, pad the edges.
+  const bridged = [];
+  for (const iv of raw) {
+    const last = bridged[bridged.length - 1];
+    if (last && iv[0] - last[1] < 0.2) last[1] = iv[1];
+    else bridged.push([iv[0], iv[1]]);
+  }
+  const dur = audio.duration;
+  return bridged
+    .filter((iv) => iv[1] - iv[0] >= 0.12)
+    .map((iv) => ({ start: Math.max(0, iv[0] - 0.08), end: Math.min(dur, iv[1] + 0.08) }));
+}
+
+const VAD_MAX_BYTES = 200 * 1024 * 1024; // skip huge media to avoid a memory spike
+
+async function detectSpeechForJob(jobId, url) {
+  // Cache hit: just set it — openEditor's renderSegments draws from ed.speech.
+  if (speechCache.has(jobId)) { ed.speech = speechCache.get(jobId); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { speechCache.set(jobId, null); return; }
+  try {
+    const resp = await fetch(url);
+    // Bail before buffering the whole file into memory when it's very large.
+    const len = Number(resp.headers.get("content-length") || 0);
+    if (len > VAD_MAX_BYTES) {
+      try { resp.body && resp.body.cancel(); } catch (_) { /* noop */ }
+      speechCache.set(jobId, null);
+      return;
+    }
+    const buf = await resp.arrayBuffer();
+    const ctx = new AC();
+    const audio = await ctx.decodeAudioData(buf);
+    ctx.close();
+    if (audio.duration > 2 * 3600) { speechCache.set(jobId, null); return; } // sanity cap
+    const intervals = computeSpeech(audio);
+    speechCache.set(jobId, intervals);
+    if (ed.jobId === jobId) { ed.speech = intervals; redrawSpeech(); }
+  } catch (_) {
+    speechCache.set(jobId, null); // unsupported codec / decode failure — feature just off
+  }
+}
+
+/** Region to use when inserting at time t: the one containing t, else the
+    next voiced region starting at/after t. */
+function speechForInsert(t) {
+  if (!ed.speech || !ed.speech.length) return null;
+  let containing = null, next = null;
+  for (const r of ed.speech) {
+    if (t >= r.start - 0.05 && t < r.end) containing = r;
+    if (r.start >= t - 0.05 && (!next || r.start < next.start)) next = r;
+  }
+  return containing || next;
+}
+
+/** Repaint the voiced overlay on every trim bar (cheap; called after
+    detection resolves). */
+function redrawSpeech() {
+  const rows = $("segments").children;
+  for (const row of rows) if (row._trim) row._trim.refresh();
 }
 
 /* ---------------- playback sync ---------------- */
@@ -1875,8 +2040,8 @@ function applyTheme(t) {
 
 function setupShell() {
   const home = () => { if (!viewEditor.hidden) showLibrary(); };
-  $("side-logo").addEventListener("click", home);
-  $("side-logo").addEventListener("keydown", (e) => {
+  $("brand-home").addEventListener("click", home);
+  $("brand-home").addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); home(); }
   });
   $("nav-projects").addEventListener("click", home);

@@ -29,6 +29,7 @@
   --shadow-3: 0 16px 48px -12px rgba(16, 24, 40, .25);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
   --sidebar-w: 64px;
+  --topbar-h: 52px;
 }
 
 /* Dark tokens — applied when the OS prefers dark AND the user hasn't forced a
@@ -99,20 +100,38 @@ button:focus-visible, select:focus-visible, input:focus-visible,
 }
 
 /* ================= app shell ================= */
-.app { display: flex; min-height: 100vh; }
+.topbar {
+  position: sticky; top: 0; z-index: 30;
+  height: var(--topbar-h); display: flex; align-items: center; justify-content: space-between;
+  padding: 0 20px; background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: saturate(1.4) blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: inline-flex; align-items: center; gap: 9px; cursor: pointer; user-select: none;
+  font-size: 14px; font-weight: 650; letter-spacing: -.01em; color: var(--text);
+}
+.brand-logo {
+  width: 25px; height: 25px; border-radius: 7px; flex-shrink: 0;
+  background: var(--accent); color: #fff;
+  display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-1);
+}
+.topbar-right { display: flex; align-items: center; gap: 12px; }
+.topbar-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-2); font-size: 12px; font-weight: 500;
+  border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; background: var(--surface);
+}
+.topbar-badge svg { color: var(--success); }
+
+.app { display: flex; min-height: calc(100vh - var(--topbar-h)); }
 
 .sidebar {
-  position: sticky; top: 0; align-self: flex-start;
-  width: var(--sidebar-w); height: 100vh; flex-shrink: 0;
+  position: sticky; top: var(--topbar-h); align-self: flex-start;
+  width: var(--sidebar-w); height: calc(100vh - var(--topbar-h)); flex-shrink: 0;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
   padding: 12px 0; background: var(--surface);
   border-right: 1px solid var(--border); z-index: 20;
-}
-.side-logo {
-  width: 38px; height: 38px; border-radius: 10px; margin-bottom: 8px;
-  background: var(--accent); color: #fff; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  box-shadow: var(--shadow-1);
 }
 .side-nav { display: flex; flex-direction: column; gap: 4px; }
 .side-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
@@ -267,7 +286,7 @@ select:hover { border-color: var(--text-3); }
 
 /* ================= editor ================= */
 .editor-sticky {
-  position: sticky; top: 0; z-index: 6;
+  position: sticky; top: var(--topbar-h); z-index: 6;
   background: var(--bg); padding-top: 12px;
   box-shadow: 0 8px 10px -8px rgba(16, 24, 40, .18);
 }
@@ -460,6 +479,12 @@ select:hover { border-color: var(--text-3); }
   cursor: pointer; touch-action: none; user-select: none;
 }
 .trim-sel { position: absolute; top: 0; bottom: 0; z-index: 1; background: color-mix(in srgb, var(--accent) 18%, transparent); pointer-events: none; }
+/* voiced regions detected from the audio — faint bars behind the selection */
+.trim-speech { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.trim-voice {
+  position: absolute; top: 50%; transform: translateY(-50%); height: 9px;
+  background: color-mix(in srgb, var(--success) 45%, transparent); border-radius: 2px;
+}
 .trim-block {
   position: absolute; top: 0; bottom: 0; z-index: 1; pointer-events: none;
   background: rgba(128, 132, 140, .08)
