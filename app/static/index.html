@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto Caption</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M8 11h16M8 16h10M8 21h13' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand" id="brand-home" role="button" tabindex="0">
+    <span class="brand-logo"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 5.5h10M3 8.5h6M3 11.5h8"/></svg></span>
+    <span class="brand-name">Auto Caption</span>
+  </div>
+  <div class="topbar-badge" title="Everything runs on this Mac. No accounts, no uploads.">
+    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+    Private &amp; local
+  </div>
+</header>
+
+<!-- ============ Library view ============ -->
+<main id="view-library" class="view">
+  <section class="page-head">
+    <h1>Transcripts</h1>
+    <p>Generate, review, and export subtitles for your videos — processed entirely on this machine with Whisper.</p>
+  </section>
+
+  <section class="upload-card">
+    <div id="dropzone" class="dropzone" tabindex="0">
+      <input type="file" id="file-input" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.mkv,.webm" hidden>
+      <div class="dz-icon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13V4M6.5 7.5L10 4l3.5 3.5M3.5 13.5v2a1.5 1.5 0 001.5 1.5h10a1.5 1.5 0 001.5-1.5v-2"/></svg></div>
+      <div class="dz-title">Drop a video or audio file to transcribe</div>
+      <div class="dz-sub">or <button class="linklike" id="browse-btn">browse your files</button></div>
+      <div class="dz-formats">MP3 · M4A · WAV · AAC · FLAC · MP4 · MOV · MKV · WEBM</div>
+    </div>
+    <div class="upload-options">
+      <label>Model
+        <select id="model-select">
+          <option value="tiny">tiny — fastest, rough</option>
+          <option value="base">base — fast</option>
+          <option value="small" selected>small — recommended</option>
+          <option value="medium">medium — slower, better</option>
+          <option value="large-v3">large-v3 — best, slowest</option>
+        </select>
+      </label>
+      <label>Language
+        <select id="language-select">
+          <option value="auto" selected>Auto-detect</option>
+          <option value="en">English</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="hi">Hindi</option>
+          <option value="kn">Kannada</option>
+          <option value="ta">Tamil</option>
+          <option value="te">Telugu</option>
+          <option value="ml">Malayalam</option>
+          <option value="ja">Japanese</option>
+          <option value="ko">Korean</option>
+          <option value="zh">Chinese</option>
+        </select>
+      </label>
+    </div>
+    <details class="import-panel">
+      <summary>Already have a subtitle file? Review it against the audio</summary>
+      <div class="import-row">
+        <label class="file-pick">
+          <input type="file" id="import-media" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.mkv,.webm" hidden>
+          <span class="file-pick-btn"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="1.5" width="5" height="8" rx="2.5"/><path d="M3 7.5a5 5 0 0010 0M8 12.5v2"/></svg> Media file</span>
+          <span class="file-pick-name" id="import-media-name">none chosen</span>
+        </label>
+        <label class="file-pick">
+          <input type="file" id="import-sub" accept=".srt,.vtt" multiple hidden>
+          <span class="file-pick-btn"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M4.5 9.5h3M9 9.5h2.5M4.5 6.5h7"/></svg> Subtitles (.srt/.vtt)</span>
+          <span class="file-pick-name" id="import-sub-name">none chosen</span>
+        </label>
+        <button id="import-btn" class="primary-btn">Open in editor</button>
+      </div>
+    </details>
+    <div id="upload-status" class="upload-status" hidden></div>
+  </section>
+
+  <section class="jobs-section">
+    <div class="jobs-head">
+      <h2>Your transcripts</h2>
+      <span id="jobs-count" class="jobs-count"></span>
+    </div>
+    <div id="jobs-list" class="jobs-list"></div>
+    <div id="jobs-empty" class="empty-state" hidden>
+      <div class="empty-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 14.5h5M13.5 14.5H18M6 10.5h12"/></svg></div>
+      <div class="empty-title">No transcripts yet</div>
+      <div class="empty-sub">Drop your first vlog above and it'll appear here.</div>
+    </div>
+  </section>
+</main>
+
+<!-- ============ Editor view ============ -->
+<main id="view-editor" class="view" hidden>
+  <div class="editor-sticky">
+  <div class="editor-top">
+    <button id="back-btn" class="back-btn" title="Back to library">
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>
+    </button>
+    <div class="editor-title">
+      <div class="editor-name-row">
+        <div id="editor-filename" class="editor-filename"></div>
+        <button id="rename-job-btn" class="icon-btn rename-job" title="Rename project"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
+      </div>
+      <div id="editor-meta" class="editor-meta"></div>
+    </div>
+    <div class="editor-actions">
+      <span class="typing-wrap" title="Phonetic typing for caption text: type in English letters, press Space to convert. Words are sent to Google Input Tools for conversion.">
+        <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="5" width="16" height="10" rx="2"/><path d="M5 8h.5M8 8h.5M11 8h.5M14 8h.5M5 11h.5M8 11h.5M11 11h.5M14 11h.5M6.5 13.5h7"/></svg>
+        <select id="typing-lang">
+          <option value="">English</option>
+          <option value="kn">ಕನ್ನಡ</option>
+          <option value="hi">हिन्दी</option>
+          <option value="ta">தமிழ்</option>
+          <option value="te">తెలుగు</option>
+          <option value="ml">മലയാളം</option>
+        </select>
+      </span>
+      <div class="btn-group">
+        <button id="export-srt-btn" class="ghost-btn" title="Export SubRip subtitles">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5V10M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>
+          SRT
+        </button>
+        <button id="export-vtt-btn" class="ghost-btn" title="Export WebVTT subtitles">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5V10M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>
+          VTT
+        </button>
+      </div>
+      <span id="save-state" class="save-state" hidden>
+        <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 8.6l3.3 3.3 7-8"/></svg>
+        <span id="save-state-text">Saved</span>
+      </span>
+      <button id="save-btn" class="primary-btn" hidden>Save</button>
+    </div>
+  </div>
+
+  <div class="editor-row2">
+    <div id="track-bar" class="track-bar" hidden>
+      <span class="track-label">Track</span>
+      <select id="track-select" title="Switch subtitle track"></select>
+      <div class="track-tools">
+        <button id="track-rename-btn" class="icon-btn" title="Rename this track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
+        <button id="track-add-btn" class="icon-btn" title="Add a subtitle track — copy the current one or start empty"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+        <button id="track-delete-btn" class="icon-btn del" title="Delete this track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </div>
+    </div>
+    <div class="editor-toggles">
+      <label class="follow-toggle" title="Save edits automatically a moment after you stop changing things"><input type="checkbox" id="autosave-toggle" checked> Auto-save</label>
+      <label class="follow-toggle"><input type="checkbox" id="follow-toggle" checked> Follow</label>
+      <label class="follow-toggle" title="Jump to the next caption as soon as the current one ends — skips audio that has no caption"><input type="checkbox" id="skip-gaps-toggle" checked> Skip gaps</label>
+    </div>
+  </div>
+
+  <div id="editor-status" class="editor-status" hidden>
+    <div class="spinner"></div>
+    <span id="editor-status-text"></span>
+    <div class="progress-track"><div id="editor-progress" class="progress-fill"></div></div>
+    <button id="cancel-btn" class="danger-btn small">Cancel</button>
+  </div>
+
+  <div class="player-wrap">
+    <video id="player" controls playsinline preload="auto"></video>
+    <div id="transport" class="transport" hidden>
+      <button id="tp-play" class="tp-play" title="Play/pause (Space)"></button>
+      <span id="tp-time" class="tp-time">0:00</span>
+      <div id="tp-seek" class="tp-seek" title="Seek">
+        <div class="tp-rail"></div>
+        <div id="tp-fill" class="tp-fill"></div>
+        <div id="tp-knob" class="tp-knob"></div>
+      </div>
+      <span id="tp-dur" class="tp-time tp-dur">–:––</span>
+      <select id="tp-rate" class="tp-rate" title="Playback speed">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
+        <option value="2">2×</option>
+      </select>
+    </div>
+    <span class="kbd-hint"><kbd>Space</kbd> play/pause · <kbd>⇧Space</kbd> while typing · <kbd>⌘S</kbd> save</span>
+  </div>
+  </div>
+
+  <div id="segments" class="segments"></div>
+  <div id="segments-empty" class="empty-note" hidden>No captions yet.</div>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
