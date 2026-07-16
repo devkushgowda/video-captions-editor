@@ -65,6 +65,7 @@ def _migrate(job: dict) -> None:
         job["next_track_id"] = 2
     job["status"] = "ready"
     job.setdefault("settings", {})
+    job.setdefault("media_ref", None)
     for stale in ("model", "language", "detected_language", "progress", "message", "error"):
         job.pop(stale, None)
 
@@ -98,9 +99,11 @@ def new_job_id() -> str:
 
 
 def create_project(job_id: str, filename: str, media_name: str,
-                   tracks: list[dict]) -> dict:
+                   tracks: list[dict], media_ref: str | None = None) -> dict:
     """Create a project from media plus subtitle track(s). If `tracks` is
-    empty, a single blank track is created to write captions from scratch."""
+    empty, a single blank track is created to write captions from scratch.
+    `media_ref` (an absolute path) references media in place instead of a
+    stored copy under uploads/ — used for large files."""
     if not JOB_ID_RE.match(job_id):
         raise ValueError(f"invalid job id: {job_id!r}")
     if not tracks:
@@ -110,6 +113,7 @@ def create_project(job_id: str, filename: str, media_name: str,
         "id": job_id,
         "filename": filename,
         "media_name": media_name,
+        "media_ref": media_ref,  # None = stored copy under uploads/; else external path
         "status": "ready",
         "duration": duration,
         "settings": {},
@@ -149,6 +153,9 @@ def get_job(job_id: str) -> dict | None:
 
 
 def media_path_for(job: dict) -> Path:
+    ref = job.get("media_ref")
+    if ref:
+        return Path(ref)  # referenced in place — not copied into the project
     return UPLOADS_DIR / job["id"] / job["media_name"]
 
 

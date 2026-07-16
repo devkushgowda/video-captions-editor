@@ -112,11 +112,11 @@
               </select>
             </span>
             <div class="btn-group">
-              <button id="export-srt-btn" class="ghost-btn" title="Export SubRip subtitles">
+              <button id="export-srt-btn" class="ghost-btn" data-tip="Export SubRip subtitles (.srt)" aria-label="Export SRT">
                 <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5V10M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>
                 SRT
               </button>
-              <button id="export-vtt-btn" class="ghost-btn" title="Export WebVTT subtitles">
+              <button id="export-vtt-btn" class="ghost-btn" data-tip="Export WebVTT subtitles (.vtt)" aria-label="Export VTT">
                 <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5V10M4.5 7L8 10.5 11.5 7M3 13.5h10"/></svg>
                 VTT
               </button>
@@ -140,9 +140,9 @@
             </div>
           </div>
           <div class="editor-toggles">
-            <label class="follow-toggle" title="Save edits automatically a moment after you stop changing things"><input type="checkbox" id="autosave-toggle" checked> Auto-save</label>
-            <label class="follow-toggle"><input type="checkbox" id="follow-toggle" checked> Follow</label>
-            <label class="follow-toggle" title="Jump to the next caption as soon as the current one ends — skips media that has no caption"><input type="checkbox" id="skip-gaps-toggle" checked> Skip gaps</label>
+            <label class="follow-toggle" data-tip="Save changes automatically as you edit"><input type="checkbox" id="autosave-toggle" checked> Auto-save</label>
+            <label class="follow-toggle" data-tip="Scroll the playing caption into view"><input type="checkbox" id="follow-toggle" checked> Follow</label>
+            <label class="follow-toggle" data-tip="Skip silent gaps during playback"><input type="checkbox" id="skip-gaps-toggle" checked> Skip gaps</label>
           </div>
         </div>
 

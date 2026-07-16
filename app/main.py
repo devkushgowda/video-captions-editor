@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -292,16 +292,43 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+MEDIA_EXTS = set(MEDIA_TYPES)
+
+
+def _resolve_media_ref(raw: str) -> Path:
+    """Validate a user-supplied media path for reference-in-place."""
+    p = Path(raw.strip()).expanduser()
+    try:
+        p = p.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid path: {exc}") from exc
+    if not p.is_file():
+        raise HTTPException(status_code=400, detail=f"No file found at {raw!r}")
+    if p.suffix.lower() not in MEDIA_EXTS:
+        raise HTTPException(status_code=400, detail=f"{p.suffix} is not a supported media type")
+    return p
+
+
 @app.post("/api/jobs")
 def create_project(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(default=None),
+    media_ref: str = Form(default=""),
     subtitle: list[UploadFile] = File(default=[]),
 ) -> dict:
-    """Create a project. Subtitle files are optional — with none, the project
-    starts with a single blank track to caption from scratch."""
+    """Create a project. Provide either an uploaded media `file` (copied into
+    the project) or a `media_ref` absolute path (referenced in place — for large
+    files). Subtitle files are optional; with none, a blank track is created."""
     tracks = _parse_subtitle_uploads(subtitle, require=False)
-    job_id, filename = _store_upload(file)
-    job = jobs.create_project(job_id=job_id, filename=filename, media_name=filename, tracks=tracks)
+    if media_ref.strip():
+        p = _resolve_media_ref(media_ref)
+        job_id = jobs.new_job_id()
+        job = jobs.create_project(job_id=job_id, filename=p.name, media_name=p.name,
+                                  tracks=tracks, media_ref=str(p))
+    elif file is not None and (file.filename or "").strip():
+        job_id, filename = _store_upload(file)
+        job = jobs.create_project(job_id=job_id, filename=filename, media_name=filename, tracks=tracks)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a media file or a file path")
     return {k: v for k, v in job.items() if k != "tracks"} | {"tracks": job["tracks"]}
 
 
@@ -435,6 +462,9 @@ def get_media(job_id: str) -> FileResponse:
     job = _get_job_or_404(job_id)
     path = jobs.media_path_for(job)
     if not path.is_file():
+        if job.get("media_ref"):
+            raise HTTPException(status_code=404,
+                                detail=f"Referenced media not found (moved or deleted): {job['media_ref']}")
         raise HTTPException(status_code=404, detail="Media file missing")
     media_type = (
         MEDIA_TYPES.get(path.suffix.lower())

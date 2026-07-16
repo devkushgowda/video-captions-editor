@@ -231,6 +231,12 @@ async function refreshJobs() {
       badge.textContent = `${job.track_count} tracks`;
       sub.append(badge);
     }
+    if (job.media_ref) {
+      const b = document.createElement("span");
+      b.className = "job-badge"; b.textContent = "linked";
+      b.title = "Media referenced by path (not stored in the project)";
+      sub.append(b);
+    }
     main.append(name, sub);
     top.append(thumb, main);
 
@@ -270,21 +276,25 @@ async function refreshJobs() {
   }
 }
 
-/** Create a project from a media file + optional subtitle files, then open it.
-    With no subtitles the project starts with one blank track. */
-async function createProject(media, subs = []) {
+/** Create a project from either a media File (copied) or a mediaRef path
+    (referenced in place), plus optional subtitle files, then open it. */
+async function createProject(media, subs = [], mediaRef = null) {
   // Reachable from the editor (sidebar "+"), so protect unsaved edits first.
   if (!(await confirmLeaveEditor())) return;
+  const label = mediaRef ? mediaRef.split("/").pop() : media.name;
   const inLibrary = !viewLibrary.hidden;
   const status = $("upload-status");
   if (inLibrary) {
     status.hidden = false;
-    status.textContent = subs.length
-      ? `Loading “${media.name}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`
-      : `Setting up “${media.name}”…`;
+    status.textContent = mediaRef
+      ? `Referencing “${label}”…`
+      : subs.length
+        ? `Loading “${label}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`
+        : `Setting up “${label}”…`;
   }
   const form = new FormData();
-  form.append("file", media);
+  if (mediaRef) form.append("media_ref", mediaRef);
+  else form.append("file", media);
   for (const s of subs) form.append("subtitle", s);
   try {
     const job = await api("/api/jobs", { method: "POST", body: form });
@@ -329,10 +339,12 @@ function openNewProjectDialog() {
   let media = null, subs = [];
   dlg.innerHTML =
     '<div class="modal-title">New project</div>' +
-    '<div class="modal-body">Pick a media file. Add subtitle files to review (each becomes a track), or leave empty to caption from scratch.</div>' +
+    '<div class="modal-body">Choose a media file to copy into the project, or reference a file on disk by its path (not copied — best for large videos). Add subtitle files, or leave empty to caption from scratch.</div>' +
     '<div class="np-pick"><button type="button" class="file-pick-btn" id="np-media-btn">Choose media…</button>' +
-    '<span class="file-pick-name" id="np-media-name">required</span></div>' +
-    '<div class="np-pick"><button type="button" class="file-pick-btn" id="np-sub-btn">Add subtitles…</button>' +
+    '<span class="file-pick-name" id="np-media-name">copy into project</span></div>' +
+    '<div class="np-or">or reference by path — not copied</div>' +
+    '<input type="text" class="np-path" id="np-path" placeholder="/absolute/path/to/video.mov">' +
+    '<div class="np-pick np-subs"><button type="button" class="file-pick-btn" id="np-sub-btn">Add subtitles…</button>' +
     '<span class="file-pick-name" id="np-sub-name">optional · .srt / .vtt</span></div>' +
     '<div class="modal-actions"><button type="button" class="ghost-btn" id="np-cancel">Cancel</button>' +
     '<button type="button" class="primary-btn" id="np-create" disabled>Create project</button></div>';
@@ -340,13 +352,16 @@ function openNewProjectDialog() {
 
   const nameEl = dlg.querySelector("#np-media-name");
   const subEl = dlg.querySelector("#np-sub-name");
+  const pathEl = dlg.querySelector("#np-path");
   const createBtn = dlg.querySelector("#np-create");
   const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
+  const refresh = () => { createBtn.disabled = !media && !pathEl.value.trim(); };
 
   dlg.querySelector("#np-media-btn").addEventListener("click", async () => {
     const f = await pickFiles("audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.mkv,.webm", false);
-    if (f.length) { media = f[0]; nameEl.textContent = media.name; createBtn.disabled = false; }
+    if (f.length) { media = f[0]; nameEl.textContent = media.name; refresh(); }
   });
+  pathEl.addEventListener("input", refresh);
   dlg.querySelector("#np-sub-btn").addEventListener("click", async () => {
     const f = await pickFiles(".srt,.vtt", true);
     subs = f;
@@ -354,10 +369,12 @@ function openNewProjectDialog() {
       : subs.length === 1 ? subs[0].name : `${subs.length} files`;
   });
   dlg.querySelector("#np-cancel").addEventListener("click", close);
-  dlg.querySelector("#np-create").addEventListener("click", () => {
-    if (!media) return;
+  createBtn.addEventListener("click", () => {
+    const path = pathEl.value.trim();
+    if (!media && !path) return;
     close();
-    createProject(media, subs);
+    // A typed path takes precedence (reference mode); otherwise copy the file.
+    createProject(path ? null : media, subs, path || null);
   });
   dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
   dlg.showModal();
@@ -706,6 +723,7 @@ function renderEditorHeader() {
     const done = ed.segments.filter((s) => s.reviewed).length;
     bits.push(done === ed.segments.length ? `all reviewed ✓` : `${done}/${ed.segments.length} reviewed`);
   }
+  if (job.media_ref) bits.push("referenced file");
   $("editor-meta").textContent = bits.join(" · ");
 }
 
@@ -1372,6 +1390,7 @@ function renderSegments() {
   closeSugg();         // popup would otherwise point at removed textareas
   $("segments-empty").hidden = ed.segments.length > 0;
   $("add-below-btn").hidden = ed.segments.length === 0;
+  updateExportButtons();
 
   ed.segments.forEach((seg, i) => {
     const row = document.createElement("div");
@@ -1685,9 +1704,23 @@ async function flushEdits() {
   return !ed.dirty;
 }
 
+/** Enable exports only when the current track has captions; otherwise disable
+    them and say why in the tooltip (kept hoverable so the tip shows). */
+function updateExportButtons() {
+  const empty = ed.segments.length === 0;
+  const labels = { "export-srt-btn": "Export SubRip subtitles (.srt)", "export-vtt-btn": "Export WebVTT subtitles (.vtt)" };
+  for (const id of Object.keys(labels)) {
+    const b = $(id);
+    if (!b) continue;
+    b.classList.toggle("btn-disabled", empty);
+    b.setAttribute("aria-disabled", empty ? "true" : "false");
+    b.setAttribute("data-tip", empty ? "No captions in this track to export" : labels[id]);
+  }
+}
+
 async function exportCaptions(format) {
+  if (ed.segments.length === 0) return; // buttons are disabled; nothing to export
   if (ed.dirty && !(await saveSegments())) return;
-  if (!ed.segments.length) { toast("Nothing to export yet"); return; }
   const a = document.createElement("a");
   a.href = `/api/jobs/${ed.jobId}/export?format=${format}&track=${ed.trackId}`;
   a.download = "";
