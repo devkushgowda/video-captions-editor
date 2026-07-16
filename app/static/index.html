@@ -89,13 +89,13 @@
     <main id="view-editor" class="view" hidden>
       <div class="editor-sticky">
         <div class="editor-top">
-          <button id="back-btn" class="back-btn" title="Back to projects">
+          <button id="back-btn" class="back-btn" data-tip="Back to projects" aria-label="Back to projects">
             <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>
           </button>
           <div class="editor-title">
             <div class="editor-name-row">
               <div id="editor-filename" class="editor-filename"></div>
-              <button id="rename-job-btn" class="icon-btn rename-job" title="Rename project"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
+              <button id="rename-job-btn" class="icon-btn rename-job" data-tip="Rename project" aria-label="Rename project"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
             </div>
             <div id="editor-meta" class="editor-meta"></div>
           </div>
@@ -134,9 +134,9 @@
             <span class="track-label">Track</span>
             <select id="track-select" title="Switch subtitle track"></select>
             <div class="track-tools">
-              <button id="track-rename-btn" class="icon-btn" title="Rename this track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
-              <button id="track-add-btn" class="icon-btn" title="Add a subtitle track — copy the current one, start empty, or import files"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
-              <button id="track-delete-btn" class="icon-btn del" title="Delete this track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+              <button id="track-rename-btn" class="icon-btn" data-tip="Rename track" aria-label="Rename track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg></button>
+              <button id="track-add-btn" class="icon-btn" data-tip="Add track" aria-label="Add track"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg></button>
+              <button id="track-delete-btn" class="icon-btn del" data-tip="Delete track" aria-label="Delete track"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
             </div>
           </div>
           <div class="editor-toggles">
@@ -147,7 +147,10 @@
         </div>
 
         <div class="player-wrap">
-          <video id="player" controls playsinline preload="auto"></video>
+          <div class="video-box">
+            <video id="player" controls playsinline preload="auto"></video>
+            <div id="caption-overlay" class="cap-overlay"></div>
+          </div>
           <div id="transport" class="transport" hidden>
             <button id="tp-play" class="tp-play" title="Play/pause (Space)"></button>
             <span id="tp-time" class="tp-time">0:00</span>
@@ -170,6 +173,10 @@
       </div>
 
       <div id="segments" class="segments"></div>
+      <button id="add-below-btn" class="add-below" hidden>
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+        Add caption below
+      </button>
       <div id="segments-empty" class="empty-state editor-empty" hidden>
         <div class="empty-icon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 14.5h5M13.5 14.5H18M6 10.5h12"/></svg></div>
         <div class="empty-title">No captions in this track</div>

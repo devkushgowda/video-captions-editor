@@ -237,7 +237,8 @@ async function refreshJobs() {
     const actions = document.createElement("div");
     actions.className = "job-actions";
     const rename = document.createElement("button");
-    rename.className = "icon-btn"; rename.title = "Rename"; rename.innerHTML = ICONS.pencil;
+    rename.className = "icon-btn"; rename.setAttribute("data-tip", "Rename");
+    rename.setAttribute("aria-label", "Rename"); rename.innerHTML = ICONS.pencil;
     rename.addEventListener("click", async (e) => {
       e.stopPropagation();
       const nm = await uiPrompt("Rename project", { label: "Project name", value: job.filename, okLabel: "Rename" });
@@ -251,7 +252,8 @@ async function refreshJobs() {
       } catch (err) { toast(`Rename failed: ${err.message}`); }
     });
     const del = document.createElement("button");
-    del.className = "icon-btn del"; del.title = "Delete"; del.innerHTML = ICONS.trash;
+    del.className = "icon-btn del"; del.setAttribute("data-tip", "Delete");
+    del.setAttribute("aria-label", "Delete"); del.innerHTML = ICONS.trash;
     del.addEventListener("click", async (e) => {
       e.stopPropagation();
       if (!(await uiConfirm(`Delete “${job.filename}”?`,
@@ -433,7 +435,7 @@ async function switchTrack(id) {
   ed.trackId = tr.id;
   ed.segments = tr.segments.map((s) => ({ ...s }));
   setDirty(false);
-  clearClip();
+  clearFocus();
   renderEditorHeader();
   renderTrackBar();
   renderSegments();
@@ -654,6 +656,7 @@ async function openEditor(jobId) {
   ed.segments = (tr0 ? tr0.segments : []).map((s) => ({ ...s }));
   ed.activeIndex = -1;
   ed.lastSavedAt = job.updated_at ? job.updated_at * 1000 : null;
+  applyProjectSettings(job); // restore this project's toggles/typing/speed
   setDirty(false);
 
   viewLibrary.hidden = true;
@@ -1018,42 +1021,41 @@ async function maybeShowVariantsAtCaret(ta, seg) {
   showSugg(ta, seg, s, 0, cands, word);
 }
 
-/* Caption-scoped playback: plays [seg.start, seg.end] through the shared
-   player, auto-pausing at the caption's end. One clip can be armed at a time. */
-const clip = { index: -1 };
+/* Audition focus: when you work on a caption (its ▶ or its trim bar), playback
+   flows FREELY through that caption's local timeline — from the previous
+   caption's end to the next caption's start — with NO auto-stop at the marker
+   and NO gap-skipping. Whole-video review (main player / Space elsewhere) keeps
+   skip-gaps. Focus clears once the playhead leaves that window. */
+let focus = null; // { lo, hi, index } or null
 
-function clearClip() {
-  clip.index = -1;
+function clearFocus() { focus = null; }
+
+/** The caption's own stretch of timeline, bounded by its neighbors. */
+function captionFocusWindow(i) {
+  const seg = ed.segments[i];
+  const prev = ed.segments[i - 1], next = ed.segments[i + 1];
+  const md = $("player").duration;
+  let lo = prev ? prev.end : Math.max(0, seg.start - 3);
+  let hi = next ? next.start : (isFinite(md) && md > seg.end ? md : seg.end + 3);
+  return { lo: Math.min(lo, seg.start), hi: Math.max(hi, seg.end), index: i };
 }
 
 function toggleClip(i) {
   const player = $("player");
   const seg = ed.segments[i];
   if (!seg) return;
-  // Pause if this caption is the one audibly playing (clip or continuous).
-  const playingRow = clip.index !== -1 ? clip.index : ed.activeIndex;
-  if (playingRow === i && !player.paused) {
-    player.pause();
-    return;
-  }
-  clip.index = i;
-  // Restart from the top unless we're paused mid-caption.
+  if (playBtnRow === i && !player.paused) { player.pause(); return; } // pause the playing caption
+  focus = captionFocusWindow(i);
+  // Start from the caption's start unless we're already inside its window.
   if (player.currentTime < seg.start - 0.02 || player.currentTime >= seg.end - 0.02) {
     player.currentTime = seg.start;
   }
   player.play();
 }
 
-function updateMiniPlayer(t) {
-  if (clip.index === -1) return;
-  const seg = ed.segments[clip.index];
-  const player = $("player");
-  if (!seg) { clearClip(); return; }
-  if (t >= seg.end - 0.02 && !player.paused) {
-    player.pause();
-    player.currentTime = seg.end;
-  }
-}
+/** Audition a caption's window without forcing playback to its start (used
+    when the user seeks on a trim bar and then presses Space). */
+function focusCaption(i) { focus = captionFocusWindow(i); }
 
 /* The playhead line is drawn on at most one trim bar at a time. */
 let phIndex = -1;
@@ -1067,7 +1069,7 @@ function setPlayheadRow(index, t) {
   if (index !== -1 && rows[index] && rows[index]._trim) rows[index]._trim.setPlayhead(t);
 }
 
-/* The ▶/⏸ glyph lives on whichever row is audibly playing — clicked clip,
+/* The ▶/⏸ glyph lives on whichever row is audibly playing — clicked ▶,
    continuous playback, or skip-gaps auto-advance alike. */
 let playBtnRow = -1;
 let playBtnPlaying = null;
@@ -1108,7 +1110,7 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
   el.className = "seg-trim" + (locked ? " locked" : "");
   el.title = locked
     ? "Reviewed — timing locked (click to seek)"
-    : "Drag the purple markers to set start/end · double-click a green voice zone to snap to it · click to seek · ⌥-drag slides this + all following captions · striped = neighboring caption's space";
+    : "Drag the markers to set start/end · double-click a green voice zone to snap · shift-click a voice zone to extend into it · click to seek · ⌥-drag slides this + all following · striped = neighbor's space";
   const blockL = document.createElement("div");
   const blockR = document.createElement("div");
   blockL.className = blockR.className = "trim-block";
@@ -1268,11 +1270,38 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
       if (rows[n] && rows[n]._trim) rows[n]._trim.refresh();
     }
   };
+  // Grow the caption to include a voiced region (extends end, or start if the
+  // region sits before the caption), clamped so it never overlaps a neighbor.
+  const extendToRegion = (r) => {
+    const { aLo, aHi } = bounds();
+    const s = Math.max(Math.min(seg.start, r.start), aLo);
+    const en = Math.min(Math.max(seg.end, r.end), aHi);
+    if (en - s < MIN_LEN) return;
+    seg.start = Math.round(s * 1000) / 1000;
+    seg.end = Math.round(en * 1000) / 1000;
+    startIn.value = fmtTime(seg.start); startIn.classList.remove("invalid");
+    endIn.value = fmtTime(seg.end); endIn.classList.remove("invalid");
+    setDirty(true);
+    refresh();
+    const rows = $("segments").children;
+    for (const n of [i - 1, i + 1]) if (rows[n] && rows[n]._trim) rows[n]._trim.refresh();
+    $("player").currentTime = seg.end;
+  };
+
   el.addEventListener("pointerdown", (e) => {
+    // Shift-click a green voice bar → extend the caption to include it.
+    if (!locked && e.shiftKey && ed.speech) {
+      const t = timeAt(e.clientX);
+      const r = ed.speech.find((z) => t >= z.start - 0.03 && t <= z.end + 0.03);
+      if (r) { extendToRegion(r); e.preventDefault(); return; }
+    }
     dragging = locked ? "seek"
       : e.altKey ? "ripple"
       : e.target === hStart ? "start" : e.target === hEnd ? "end" : "seek";
     trimDragRow = i;
+    // Seeking on a caption's bar = "I want to listen here" → free play in its
+    // window (no gap-skipping) until the playhead leaves it.
+    if (dragging === "seek") focusCaption(i);
     try { el.setPointerCapture(e.pointerId); } catch (_) { /* capture is best-effort */ }
     if (dragging !== "seek") {
       const player = $("player");
@@ -1336,12 +1365,13 @@ function renderSegments() {
   const autosizeQueue = [];
   wrap.innerHTML = "";
   ed.activeIndex = -1; // rebuilt DOM has no .active row; let timeupdate re-apply it
-  clearClip();         // the row nodes the clip pointed at are gone
+  clearFocus();         // reset audition focus; rebuilt rows carry no state
   phIndex = -1;
   playBtnRow = -1;
   playBtnPlaying = null;
   closeSugg();         // popup would otherwise point at removed textareas
   $("segments-empty").hidden = ed.segments.length > 0;
+  $("add-below-btn").hidden = ed.segments.length === 0;
 
   ed.segments.forEach((seg, i) => {
     const row = document.createElement("div");
@@ -1362,18 +1392,23 @@ function renderSegments() {
     const playBtn = document.createElement("button");
     playBtn.className = "seg-play";
     playBtn.innerHTML = ICONS.play;
-    playBtn.title = "Play this caption";
+    playBtn.setAttribute("data-tip", "Play caption");
+    playBtn.setAttribute("aria-label", "Play caption");
     playBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleClip(i); });
 
     const check = document.createElement("button");
     check.className = "seg-check" + (seg.reviewed ? " done" : "");
     check.innerHTML = ICONS.check;
-    check.title = seg.reviewed ? "Reviewed — click to unmark" : "Mark reviewed";
+    const checkTip = () => (seg.reviewed ? "Reviewed — click to unmark" : "Mark reviewed");
+    check.setAttribute("aria-label", checkTip());
+    check.setAttribute("data-tip", checkTip());
     if (seg.reviewed) row.classList.add("reviewed");
     check.addEventListener("click", (e) => {
       e.stopPropagation();
       seg.reviewed = !seg.reviewed;
       check.classList.toggle("done", seg.reviewed);
+      check.setAttribute("data-tip", checkTip());
+      check.setAttribute("aria-label", checkTip());
       row.classList.toggle("reviewed", seg.reviewed);
       setDirty(true);
       renderEditorHeader(); // keep the reviewed-count fresh
@@ -1410,6 +1445,7 @@ function renderSegments() {
     text.className = "seg-text";
     text.rows = 1;
     text.value = seg.text;
+    text.placeholder = "Type caption here…";
     text.readOnly = locked; // reviewed: text stays selectable but frozen
     if (!locked) {
       text.addEventListener("input", () => {
@@ -1434,7 +1470,7 @@ function renderSegments() {
       segBtn(ICONS.mergeUp, "Merge with previous", () => mergeWithPrev(i)),
       segBtn(ICONS.mergeDown, "Merge with next", () => mergeWithNext(i)),
       segBtn(ICONS.plus, "Insert caption after", () => insertAfter(i)),
-      segBtn(ICONS.shift, "Shift this + all following captions earlier or later (or ⌥-drag the bar)", () => shiftFromHere(i)),
+      segBtn(ICONS.shift, "Shift this + all after", () => shiftFromHere(i)),
       segBtn(ICONS.x, "Delete caption", () => deleteSegment(i), "del"),
     );
     if (locked) btns.querySelectorAll("button").forEach((b) => { b.disabled = true; });
@@ -1442,7 +1478,7 @@ function renderSegments() {
     row.append(lead, times, playBtn, text, btns);
     row.append(buildTrim(seg, i, row, startIn, endIn, locked));
     row.addEventListener("click", (e) => {
-      if (e.target === row || e.target === times) seekTo(seg.start);
+      if (e.target === row || e.target === times) { focusCaption(i); seekTo(seg.start); }
     });
     wrap.append(row);
     autosizeQueue.push(text);
@@ -1464,10 +1500,11 @@ function renderSegments() {
   }
 }
 
-function segBtn(iconSvg, title, fn, extra = "") {
+function segBtn(iconSvg, tip, fn, extra = "") {
   const b = document.createElement("button");
   b.className = `icon-btn ${extra}`;
-  b.title = title;
+  b.setAttribute("data-tip", tip);
+  b.setAttribute("aria-label", tip);
   b.innerHTML = iconSvg;
   b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
   return b;
@@ -1498,6 +1535,12 @@ function insertAfter(i) {
   renderSegments();
   const rows = $("segments").children;
   if (rows[i + 1]) rows[i + 1].querySelector(".seg-text").focus();
+}
+
+/** Append a caption after the last one (snaps to the next voiced region). */
+function addCaptionBelow() {
+  if (!ed.segments.length) { addFirstCaption(); return; }
+  insertAfter(ed.segments.length - 1);
 }
 
 /** First caption on an empty track — snapped to the voiced region at the
@@ -1749,6 +1792,17 @@ function redrawSpeech() {
   for (const row of rows) if (row._trim) row._trim.refresh();
 }
 
+/* Burn the active caption over the video during playback. */
+function updateCaptionOverlay(idx) {
+  const ov = $("caption-overlay");
+  if (!ov) return;
+  const player = $("player");
+  const seg = idx >= 0 ? ed.segments[idx] : null;
+  const txt = seg ? seg.text.trim() : "";
+  if (ov.textContent !== txt) ov.textContent = txt;
+  ov.classList.toggle("show", !!txt && !player.classList.contains("audio-only"));
+}
+
 /* ---------------- playback sync ---------------- */
 
 function seekTo(sec) {
@@ -1759,9 +1813,8 @@ function seekTo(sec) {
 function togglePlayback() {
   const player = $("player");
   if (!player.getAttribute("src")) return;
-  // Space is the global transport control: drop any caption-scoped auto-stop
-  // so playback continues past the armed caption.
-  clearClip();
+  // Preserve any audition focus so free play continues; syncPlayback clears
+  // it once the playhead leaves the window.
   if (player.paused) player.play(); else player.pause();
 }
 
@@ -1825,7 +1878,7 @@ function captionIndexAt(t) {
   return idx;
 }
 
-/* One sync pass: playhead, active row, clip auto-stop, gap skipping.
+/* One sync pass: playhead, active row, focus-aware gap skipping.
    Driven at display refresh rate by requestAnimationFrame while playing
    (timeupdate only fires ~4×/s, which made the playhead visibly jump);
    while paused, seek events call it directly. */
@@ -1835,22 +1888,25 @@ function syncPlayback() {
   if (!ed.segments.length) return;
   const player = $("player");
   const t = player.currentTime;
-  updateMiniPlayer(t);
   const idx = captionIndexAt(t);
-  // Playhead row priority: the trim bar being dragged (its padding overlaps
-  // neighbors' windows), then an armed clip, then the caption under the
-  // playhead, then the upcoming caption (so the marker is visible in gaps).
+  updateCaptionOverlay(idx);
+  // The audition focus ends once the playhead leaves that caption's window.
+  if (focus && (t < focus.lo - 0.1 || t > focus.hi + 0.1)) focus = null;
+  // Playhead row priority: a trim bar being dragged (its padding overlaps
+  // neighbors' windows), then the caption under the playhead, then the
+  // focused/upcoming caption (so the marker stays visible in a gap).
   let liveRow;
   if (trimDragRow !== -1) liveRow = trimDragRow;
-  else if (clip.index !== -1) liveRow = clip.index;
   else if (idx !== -1) liveRow = idx;
+  else if (focus) liveRow = focus.index;
   else liveRow = nextCaptionIndexAfter(t);
   setPlayheadRow(liveRow, t);
-  setPlayButtons(clip.index !== -1 ? clip.index : idx, !player.paused);
+  setPlayButtons(idx !== -1 ? idx : (focus ? focus.index : -1), !player.paused);
   if (idx !== -1) {
     setActive(idx, !player.paused);
-  } else if (!player.paused && clip.index === -1 && $("skip-gaps-toggle").checked) {
-    // Skip-gaps review mode: we're playing uncaptioned audio — jump ahead.
+  } else if (!player.paused && !focus && $("skip-gaps-toggle").checked) {
+    // Whole-video review: skip a genuine silent gap. Suppressed while
+    // auditioning a caption (focus), so the user can hear its lead-in/tail.
     // Gaps shorter than ~0.2s just play through (avoids seek stutter).
     const next = nextCaptionStart(t);
     if (next !== null && next - t > 0.2) player.currentTime = next;
@@ -1919,7 +1975,8 @@ function setupTransport() {
   });
   rate.addEventListener("change", () => {
     player.playbackRate = Number(rate.value);
-    localStorage.setItem("playRate", rate.value);
+    localStorage.setItem("playRate", rate.value); // default for new projects
+    setSetting("rate", rate.value);
     rate.blur(); // give Space back to play/pause
   });
 
@@ -1963,18 +2020,60 @@ function setupPlayer() {
 
 /* ---------------- wiring ---------------- */
 
+/* Per-project editor settings — persisted WITH the project on the server, so
+   auto-save / follow / skip-gaps / typing-language / speed stick per project.
+   Global localStorage holds the last-used value as the default for NEW projects. */
+let settingsSaveTimer = null;
+
+function setSetting(key, value) {
+  if (!ed.job) return;
+  ed.job.settings = ed.job.settings || {};
+  if (ed.job.settings[key] === value) return;
+  ed.job.settings[key] = value;
+  const jobId = ed.jobId;
+  clearTimeout(settingsSaveTimer);
+  settingsSaveTimer = setTimeout(() => {
+    if (!ed.job || ed.jobId !== jobId) return;
+    api(`/api/jobs/${jobId}/settings`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ed.job.settings),
+    }).catch(() => {});
+  }, 400);
+}
+
+function reflectTypingWrap() {
+  const sel = $("typing-lang");
+  const wrap = sel.closest(".typing-wrap");
+  if (wrap) wrap.classList.toggle("on", !!sel.value);
+}
+
+/** Apply a project's saved settings on open, falling back to the global
+    last-used defaults for a fresh project. */
+function applyProjectSettings(job) {
+  const s = (job && job.settings) || {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(s, k);
+  $("autosave-toggle").checked = has("autosave") ? s.autosave : localStorage.getItem("autoSave") !== "off";
+  $("follow-toggle").checked = has("follow") ? s.follow : localStorage.getItem("follow") !== "off";
+  $("skip-gaps-toggle").checked = has("skipGaps") ? s.skipGaps : localStorage.getItem("skipGaps") !== "off";
+  const tsel = $("typing-lang");
+  tsel.value = has("typingLang") ? s.typingLang : (localStorage.getItem("typingLang") || "");
+  if (tsel.selectedIndex === -1) tsel.value = "";
+  reflectTypingWrap();
+  const rsel = $("tp-rate");
+  rsel.value = String(has("rate") ? s.rate : (localStorage.getItem("playRate") || "1"));
+  if (rsel.selectedIndex === -1) rsel.value = "1";
+  $("player").playbackRate = Number(rsel.value) || 1;
+}
+
 function setupEditorControls() {
   const typingSel = $("typing-lang");
   typingSel.value = localStorage.getItem("typingLang") || "";
   if (typingSel.selectedIndex === -1) typingSel.value = "";
-  const typingWrap = typingSel.closest(".typing-wrap");
-  const reflectTyping = () => {
-    if (typingWrap) typingWrap.classList.toggle("on", !!typingSel.value);
-  };
-  reflectTyping();
+  reflectTypingWrap();
   typingSel.addEventListener("change", () => {
-    localStorage.setItem("typingLang", typingSel.value);
-    reflectTyping();
+    localStorage.setItem("typingLang", typingSel.value); // default for new projects
+    setSetting("typingLang", typingSel.value);
+    reflectTypingWrap();
     typingSel.blur(); // give focus back so Space controls playback again
   });
 
@@ -1982,8 +2081,22 @@ function setupEditorControls() {
   autosave.checked = localStorage.getItem("autoSave") !== "off";
   autosave.addEventListener("change", () => {
     localStorage.setItem("autoSave", autosave.checked ? "on" : "off");
+    setSetting("autosave", autosave.checked);
     if (autosave.checked && ed.dirty) scheduleAutosave();
     autosave.blur(); // hand focus back so Space controls playback
+  });
+
+  const follow = $("follow-toggle");
+  follow.addEventListener("change", () => {
+    localStorage.setItem("follow", follow.checked ? "on" : "off");
+    setSetting("follow", follow.checked);
+    follow.blur();
+  });
+  const skip = $("skip-gaps-toggle");
+  skip.addEventListener("change", () => {
+    localStorage.setItem("skipGaps", skip.checked ? "on" : "off");
+    setSetting("skipGaps", skip.checked);
+    skip.blur();
   });
 
   $("track-select").addEventListener("change", (e) => switchTrack(Number(e.target.value)));
@@ -1998,6 +2111,7 @@ function setupEditorControls() {
   $("export-srt-btn").addEventListener("click", () => exportCaptions("srt"));
   $("export-vtt-btn").addEventListener("click", () => exportCaptions("vtt"));
   $("seg-empty-add").addEventListener("click", addFirstCaption);
+  $("add-below-btn").addEventListener("click", addCaptionBelow);
 
   document.addEventListener("keydown", (e) => {
     if (viewEditor.hidden) return;

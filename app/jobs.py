@@ -64,6 +64,7 @@ def _migrate(job: dict) -> None:
         }]
         job["next_track_id"] = 2
     job["status"] = "ready"
+    job.setdefault("settings", {})
     for stale in ("model", "language", "detected_language", "progress", "message", "error"):
         job.pop(stale, None)
 
@@ -111,6 +112,7 @@ def create_project(job_id: str, filename: str, media_name: str,
         "media_name": media_name,
         "status": "ready",
         "duration": duration,
+        "settings": {},
         "tracks": [
             {"id": i + 1, "name": t["name"] or f"Track {i + 1}", "segments": t["segments"]}
             for i, t in enumerate(tracks)
@@ -191,6 +193,16 @@ def add_track(job_id: str, name: str, copy_from: int | None = None,
         job["updated_at"] = time.time()
         _persist(job)
         return dict(track)
+
+
+def set_settings(job_id: str, patch: dict) -> dict:
+    """Merge per-project editor settings. Does NOT bump updated_at — toggling a
+    preference isn't a content edit."""
+    with _lock:
+        job = _require(job_id)
+        job.setdefault("settings", {}).update(patch)
+        _persist(job)
+        return dict(job["settings"])
 
 
 def rename_job(job_id: str, name: str) -> dict:

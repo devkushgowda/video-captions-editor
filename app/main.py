@@ -99,6 +99,14 @@ class NameIn(BaseModel):
     name: str
 
 
+class SettingsIn(BaseModel):
+    autosave: bool | None = None
+    follow: bool | None = None
+    skipGaps: bool | None = None
+    typingLang: str | None = None
+    rate: str | None = None
+
+
 # =====================================================================
 # Phonetic typing (Latin → Indic script) via Google Input Tools — the same
 # engine sites like indiatyping.com use. Word-level, cached in memory.
@@ -337,6 +345,30 @@ def delete_job(job_id: str) -> dict:
     _get_job_or_404(job_id)
     jobs.delete_job(job_id)
     return {"ok": True}
+
+
+@app.put("/api/jobs/{job_id}/settings")
+def put_settings(job_id: str, body: SettingsIn) -> dict:
+    _get_job_or_404(job_id)
+    incoming = body.model_dump(exclude_none=True)
+    clean: dict = {}
+    for k in ("autosave", "follow", "skipGaps"):
+        if k in incoming:
+            clean[k] = bool(incoming[k])
+    if "typingLang" in incoming:
+        tl = incoming["typingLang"]
+        clean["typingLang"] = tl if tl in TRANSLIT_LANGS else ""
+    if "rate" in incoming:
+        try:
+            if 0.25 <= float(incoming["rate"]) <= 4:
+                clean["rate"] = str(incoming["rate"])
+        except (ValueError, TypeError):
+            pass
+    try:
+        settings = jobs.set_settings(job_id, clean)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Project not found") from None
+    return {"ok": True, "settings": settings}
 
 
 @app.put("/api/jobs/{job_id}/tracks/{track_id}/segments")
