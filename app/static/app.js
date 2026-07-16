@@ -1,4 +1,4 @@
-/* Auto Caption — frontend. No build step, no dependencies. */
+/* Subtitle Studio — frontend. No build step, no dependencies. */
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,11 @@ const ICONS = {
   shift: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5h8.5M8 2.5l3 3-3 3M14 10.5H5.5M8 7.5l-3 3 3 3"/></svg>',
   video: '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="4.5" width="10.5" height="11" rx="2"/><path d="M12.5 9l5.5-3v8l-5.5-3z"/></svg>',
   audio: '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7.2 15.5V5.2l9-1.8v10"/><circle cx="4.9" cy="15.5" r="2.3"/><circle cx="13.9" cy="13.4" r="2.3"/></svg>',
+  pencil: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.3 2.4a1.7 1.7 0 012.4 2.4L5 13.5l-3.2.8.8-3.2 8.7-8.7z"/></svg>',
+  trash: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4V2.8h4V4M4 4.5l.6 9a1 1 0 001 .9h4.8a1 1 0 001-.9l.6-9"/></svg>',
+  system: '<svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 16.5h6M10 13.5v3"/></svg>',
+  sun: '<svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M15.7 4.3l-1.4 1.4M5.7 14.3l-1.4 1.4"/></svg>',
+  moon: '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 11.5A6.5 6.5 0 018.5 4a6.5 6.5 0 100 12 6.5 6.5 0 007.5-4.5z"/></svg>',
 };
 
 const viewLibrary = $("view-library");
@@ -176,9 +181,9 @@ async function api(path, opts = {}) {
 
 const AUDIO_EXT = /\.(mp3|m4a|wav|aac|flac|ogg|oga|wma|aiff?|opus)$/i;
 
-/* ---------------- library view ---------------- */
+/* ---------------- library (projects) view ---------------- */
 
-let libraryTimer = null;
+const VIDEO_EXT = /\.(mp4|mov|mkv|webm|avi|m4v)$/i;
 
 async function refreshJobs() {
   let jobs;
@@ -187,15 +192,19 @@ async function refreshJobs() {
   list.innerHTML = "";
   $("jobs-empty").hidden = jobs.length > 0;
   const count = $("jobs-count");
-  if (count) count.textContent = jobs.length ? `${jobs.length} file${jobs.length === 1 ? "" : "s"}` : "";
-
-  const VIDEO_EXT = /\.(mp4|mov|mkv|webm|avi|m4v)$/i;
+  if (count) count.textContent = jobs.length ? `${jobs.length} project${jobs.length === 1 ? "" : "s"}` : "";
 
   for (const job of jobs) {
-    const row = document.createElement("div");
-    row.className = "job-row";
-    row.addEventListener("click", () => openEditor(job.id));
+    const card = document.createElement("div");
+    card.className = "job-card";
+    card.tabIndex = 0;
+    card.addEventListener("click", () => openEditor(job.id));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEditor(job.id); }
+    });
 
+    const top = document.createElement("div");
+    top.className = "job-card-top";
     const thumb = document.createElement("div");
     thumb.className = "job-thumb";
     thumb.innerHTML = VIDEO_EXT.test(job.media_name || job.filename) ? ICONS.video : ICONS.audio;
@@ -205,19 +214,14 @@ async function refreshJobs() {
     const name = document.createElement("div");
     name.className = "job-name";
     name.textContent = job.filename;
+    name.title = job.filename;
     const sub = document.createElement("div");
     sub.className = "job-sub";
-    const bits = [];
-    if (job.duration) bits.push(fmtClock(job.duration));
-    if (job.detected_language) bits.push(job.detected_language.toUpperCase());
-    bits.push(`${job.segment_count} caption${job.segment_count === 1 ? "" : "s"}`);
-    bits.push(job.model === "import" ? "imported" : job.model);
-    if (job.error) bits.push(job.error);
+    const bits = [`${job.segment_count} caption${job.segment_count === 1 ? "" : "s"}`];
+    if (job.duration) bits.unshift(fmtClock(job.duration));
     bits.forEach((b, k) => {
       if (k) { const d = document.createElement("span"); d.className = "dot"; d.textContent = "·"; sub.append(d); }
-      const span = document.createElement("span");
-      span.textContent = b;
-      sub.append(span);
+      const span = document.createElement("span"); span.textContent = b; sub.append(span);
     });
     if (job.track_count > 1) {
       const badge = document.createElement("span");
@@ -226,29 +230,26 @@ async function refreshJobs() {
       sub.append(badge);
     }
     main.append(name, sub);
+    top.append(thumb, main);
 
-    const chip = document.createElement("span");
-    chip.className = `status-chip status-${job.status}`;
-    chip.textContent = job.status === "processing"
-      ? `${Math.round((job.progress || 0) * 100)}%`
-      : job.status;
-
-    row.append(thumb, main);
-    if (job.status === "processing") {
-      const track = document.createElement("div");
-      track.className = "progress-track job-progress";
-      const fill = document.createElement("div");
-      fill.className = "progress-fill";
-      fill.style.width = `${Math.round((job.progress || 0) * 100)}%`;
-      track.append(fill);
-      row.append(track);
-    }
-    row.append(chip);
-
+    const actions = document.createElement("div");
+    actions.className = "job-actions";
+    const rename = document.createElement("button");
+    rename.className = "icon-btn"; rename.title = "Rename"; rename.innerHTML = ICONS.pencil;
+    rename.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const nm = await uiPrompt("Rename project", { label: "Project name", value: job.filename, okLabel: "Rename" });
+      if (nm == null || !nm.trim() || nm.trim() === job.filename) return;
+      try {
+        await api(`/api/jobs/${job.id}`, {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: nm.trim() }),
+        });
+        refreshJobs();
+      } catch (err) { toast(`Rename failed: ${err.message}`); }
+    });
     const del = document.createElement("button");
-    del.className = "icon-btn";
-    del.title = "Delete";
-    del.innerHTML = ICONS.x;
+    del.className = "icon-btn del"; del.title = "Delete"; del.innerHTML = ICONS.trash;
     del.addEventListener("click", async (e) => {
       e.stopPropagation();
       if (!(await uiConfirm(`Delete “${job.filename}”?`,
@@ -258,78 +259,46 @@ async function refreshJobs() {
         refreshJobs();
       } catch (err) { toast(`Delete failed: ${err.message}`); }
     });
-    row.append(del);
-    list.append(row);
-  }
+    actions.append(rename, del);
 
-  const active = jobs.some((j) => j.status === "processing" || j.status === "queued");
-  clearTimeout(libraryTimer);
-  if (active && !viewLibrary.hidden) libraryTimer = setTimeout(refreshJobs, 2000);
+    card.append(top, actions);
+    list.append(card);
+  }
 }
 
-async function uploadFile(file) {
+/** Create a project from a media file + optional subtitle files, then open it.
+    With no subtitles the project starts with one blank track. */
+async function createProject(media, subs = []) {
   const status = $("upload-status");
   status.hidden = false;
-  status.textContent = `Uploading “${file.name}”…`;
+  status.textContent = subs.length
+    ? `Loading “${media.name}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`
+    : `Setting up “${media.name}”…`;
   const form = new FormData();
-  form.append("file", file);
-  form.append("model", $("model-select").value);
-  form.append("language", $("language-select").value);
+  form.append("file", media);
+  for (const s of subs) form.append("subtitle", s);
   try {
     const job = await api("/api/jobs", { method: "POST", body: form });
     status.hidden = true;
-    toast("Upload complete — transcribing now");
     await refreshJobs();
     openEditor(job.id);
   } catch (err) {
-    status.textContent = `Upload failed: ${err.message}`;
+    status.hidden = false;
+    status.textContent = `Couldn't create project: ${err.message}`;
   }
 }
 
-function setupImport() {
-  const mediaIn = $("import-media");
-  const subIn = $("import-sub");
-  const nameOf = (input, el) => {
-    input.addEventListener("change", () => {
-      el.textContent = !input.files.length ? "none chosen"
-        : input.files.length === 1 ? input.files[0].name
-        : `${input.files.length} files`;
-    });
-  };
-  nameOf(mediaIn, $("import-media-name"));
-  nameOf(subIn, $("import-sub-name"));
-
-  $("import-btn").addEventListener("click", async () => {
-    const media = mediaIn.files[0];
-    const subs = [...subIn.files];
-    if (!media || !subs.length) { toast("Pick a media file and at least one subtitle file"); return; }
-    const status = $("upload-status");
-    status.hidden = false;
-    status.textContent = `Loading “${media.name}” with ${subs.length === 1 ? `“${subs[0].name}”` : `${subs.length} subtitle files`}…`;
-    const form = new FormData();
-    form.append("file", media);
-    for (const s of subs) form.append("subtitle", s);
-    try {
-      const job = await api("/api/jobs/import", { method: "POST", body: form });
-      status.hidden = true;
-      mediaIn.value = ""; subIn.value = "";
-      $("import-media-name").textContent = "none chosen";
-      $("import-sub-name").textContent = "none chosen";
-      toast("Subtitles loaded — review away");
-      openEditor(job.id);
-    } catch (err) {
-      status.textContent = `Import failed: ${err.message}`;
-    }
-  });
-}
-
-function setupUpload() {
+function setupNewProject() {
   const dz = $("dropzone");
   const input = $("file-input");
-  dz.addEventListener("click", () => input.click());
-  $("browse-btn").addEventListener("click", (e) => { e.stopPropagation(); input.click(); });
+  const openMediaPicker = () => input.click();
+  dz.addEventListener("click", openMediaPicker);
+  dz.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMediaPicker(); }
+  });
+  $("browse-btn").addEventListener("click", (e) => { e.stopPropagation(); openMediaPicker(); });
   input.addEventListener("change", () => {
-    if (input.files.length) { uploadFile(input.files[0]); input.value = ""; }
+    if (input.files.length) { createProject(input.files[0]); input.value = ""; }
   });
   ["dragover", "dragenter"].forEach((ev) =>
     dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("dragover"); }));
@@ -337,7 +306,61 @@ function setupUpload() {
     dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("dragover"); }));
   dz.addEventListener("drop", (e) => {
     const file = e.dataTransfer.files && e.dataTransfer.files[0];
-    if (file) uploadFile(file);
+    if (file) createProject(file);
+  });
+
+  $("new-project-btn").addEventListener("click", openNewProjectDialog);
+  $("nav-new").addEventListener("click", openNewProjectDialog);
+}
+
+/** New-project dialog: media (required) + optional subtitle files. */
+function openNewProjectDialog() {
+  const dlg = document.createElement("dialog");
+  dlg.className = "modal";
+  let media = null, subs = [];
+  dlg.innerHTML =
+    '<div class="modal-title">New project</div>' +
+    '<div class="modal-body">Pick a media file. Add subtitle files to review (each becomes a track), or leave empty to caption from scratch.</div>' +
+    '<div class="np-pick"><button type="button" class="file-pick-btn" id="np-media-btn">Choose media…</button>' +
+    '<span class="file-pick-name" id="np-media-name">required</span></div>' +
+    '<div class="np-pick"><button type="button" class="file-pick-btn" id="np-sub-btn">Add subtitles…</button>' +
+    '<span class="file-pick-name" id="np-sub-name">optional · .srt / .vtt</span></div>' +
+    '<div class="modal-actions"><button type="button" class="ghost-btn" id="np-cancel">Cancel</button>' +
+    '<button type="button" class="primary-btn" id="np-create" disabled>Create project</button></div>';
+  document.body.append(dlg);
+
+  const nameEl = dlg.querySelector("#np-media-name");
+  const subEl = dlg.querySelector("#np-sub-name");
+  const createBtn = dlg.querySelector("#np-create");
+  const close = () => { if (dlg.open) dlg.close(); dlg.remove(); };
+
+  dlg.querySelector("#np-media-btn").addEventListener("click", async () => {
+    const f = await pickFiles("audio/*,video/*,.mp3,.m4a,.wav,.aac,.flac,.ogg,.mp4,.mov,.mkv,.webm", false);
+    if (f.length) { media = f[0]; nameEl.textContent = media.name; createBtn.disabled = false; }
+  });
+  dlg.querySelector("#np-sub-btn").addEventListener("click", async () => {
+    const f = await pickFiles(".srt,.vtt", true);
+    subs = f;
+    subEl.textContent = !subs.length ? "optional · .srt / .vtt"
+      : subs.length === 1 ? subs[0].name : `${subs.length} files`;
+  });
+  dlg.querySelector("#np-cancel").addEventListener("click", close);
+  dlg.querySelector("#np-create").addEventListener("click", () => {
+    if (!media) return;
+    close();
+    createProject(media, subs);
+  });
+  dlg.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
+  dlg.showModal();
+}
+
+function pickFiles(accept, multiple) {
+  return new Promise((resolve) => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = accept; inp.multiple = multiple;
+    inp.addEventListener("change", () => resolve([...inp.files]));
+    inp.addEventListener("cancel", () => resolve([]));
+    inp.click();
   });
 }
 
@@ -373,13 +396,6 @@ function renderTrackBar() {
     sel.append(opt);
   }
   sel.value = String(ed.trackId);
-  const busy = ed.job && (ed.job.status === "processing" || ed.job.status === "queued");
-  sel.disabled = busy;
-  $("track-add-btn").disabled = busy;
-  $("track-rename-btn").disabled = busy;
-  // Keep delete clickable even on the last track — it explains what to do
-  // instead of looking broken as a greyed-out button.
-  $("track-delete-btn").disabled = busy;
 }
 
 let trackSwitchSeq = 0;
@@ -523,7 +539,7 @@ async function deleteTrack() {
   if (!tr) return;
   if ((ed.job.tracks || []).length <= 1) {
     await uiConfirm("Can't delete the only track",
-      "A transcript needs at least one subtitle track. To remove this transcript entirely, go back to the Library and delete its card (the ✕), or add another track first.",
+      "A project needs at least one subtitle track. To remove this project entirely, go back to Projects and delete its card, or add another track first.",
       "Got it");
     return;
   }
@@ -548,8 +564,7 @@ function scheduleAutosave() {
   if (!$("autosave-toggle").checked) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = setTimeout(() => {
-    const busy = ed.job && (ed.job.status === "processing" || ed.job.status === "queued");
-    if (ed.dirty && ed.jobId && !busy) saveSegments(true);
+    if (ed.dirty && ed.jobId) saveSegments(true);
   }, 1200);
 }
 
@@ -618,7 +633,6 @@ async function openEditor(jobId) {
     return;
   }
 
-  clearTimeout(libraryTimer);
   ed.jobId = jobId;
   ed.job = job;
   ed.trackId = job.tracks && job.tracks.length ? job.tracks[0].id : null;
@@ -646,21 +660,18 @@ async function openEditor(jobId) {
   renderEditorHeader();
   renderTrackBar();
   renderSegments();
-  pollEditorIfNeeded();
 
-  // Continue where the review left off: jump to the first pending caption.
-  if (job.status === "done") {
-    const pending = ed.segments.findIndex((s) => !s.reviewed);
-    if (pending === -1 && ed.segments.length) {
-      toast("All captions reviewed ✓");
-    } else if (pending > 0) {
-      seekTo(ed.segments[pending].start);
-      setActive(pending, false);
-      requestAnimationFrame(() => {
-        const row = $("segments").children[pending];
-        if (row) ensureRowVisible(row);
-      });
-    }
+  // Continue where review left off: jump to the first not-yet-reviewed caption.
+  const pending = ed.segments.findIndex((s) => !s.reviewed);
+  if (pending === -1 && ed.segments.length) {
+    toast("All captions reviewed ✓");
+  } else if (pending > 0) {
+    seekTo(ed.segments[pending].start);
+    setActive(pending, false);
+    requestAnimationFrame(() => {
+      const row = $("segments").children[pending];
+      if (row) ensureRowVisible(row);
+    });
   }
 }
 
@@ -669,52 +680,12 @@ function renderEditorHeader() {
   $("editor-filename").textContent = job.filename;
   const bits = [];
   if (job.duration) bits.push(fmtClock(job.duration));
-  if (job.detected_language) bits.push(`language: ${job.detected_language.toUpperCase()}`);
-  bits.push(job.model === "import" ? "imported subtitles" : `model: ${job.model}`);
+  bits.push(`${ed.segments.length} caption${ed.segments.length === 1 ? "" : "s"}`);
   if (ed.segments.length) {
     const done = ed.segments.filter((s) => s.reviewed).length;
-    bits.push(done === ed.segments.length
-      ? `all ${done} reviewed ✓`
-      : `${done}/${ed.segments.length} reviewed`);
+    bits.push(done === ed.segments.length ? `all reviewed ✓` : `${done}/${ed.segments.length} reviewed`);
   }
   $("editor-meta").textContent = bits.join(" · ");
-
-  const busy = job.status === "processing" || job.status === "queued";
-  $("editor-status").hidden = !busy && job.status !== "error";
-  if (busy) {
-    $("editor-status-text").textContent = job.message || "Working…";
-    $("editor-progress").style.width = `${Math.round((job.progress || 0) * 100)}%`;
-    $("cancel-btn").hidden = false;
-    document.querySelector("#editor-status .spinner").style.display = "";
-  } else if (job.status === "error") {
-    $("editor-status-text").textContent = `Failed: ${job.error || "unknown error"}`;
-    $("editor-progress").style.width = "0%";
-    $("cancel-btn").hidden = true;
-    document.querySelector("#editor-status .spinner").style.display = "none";
-  }
-}
-
-function pollEditorIfNeeded() {
-  clearTimeout(ed.pollTimer);
-  const busy = ed.job && (ed.job.status === "processing" || ed.job.status === "queued");
-  if (!busy || viewEditor.hidden) return;
-  ed.pollTimer = setTimeout(async () => {
-    if (!ed.jobId) return;
-    try {
-      const job = await api(`/api/jobs/${ed.jobId}`);
-      // A slow response can land after the user switched jobs or views.
-      if (job.id !== ed.jobId || viewEditor.hidden) return;
-      ed.job = job;
-      const tr = (job.tracks || []).find((t) => t.id === ed.trackId) || (job.tracks || [])[0];
-      if (tr && tr.id !== ed.trackId) ed.trackId = tr.id;
-      if (!ed.dirty && tr) ed.segments = tr.segments.map((s) => ({ ...s }));
-      renderEditorHeader();
-      renderTrackBar();
-      renderSegments();
-      if (job.status === "done") toast("Transcription complete ✓");
-    } catch (_) { /* transient */ }
-    pollEditorIfNeeded();
-  }, 1500);
 }
 
 /* ---------------- phonetic typing (Latin → Kannada etc.) ---------------- */
@@ -1304,7 +1275,6 @@ function buildTrim(seg, i, row, startIn, endIn, locked) {
 
 function renderSegments() {
   const wrap = $("segments");
-  const readonly = ed.job.status === "processing" || ed.job.status === "queued";
   // The wipe/rebuild momentarily shrinks the document; any forced layout in
   // that window clamps window.scrollY to the short page (= jump to top).
   const scrollYBefore = window.scrollY;
@@ -1316,14 +1286,14 @@ function renderSegments() {
   playBtnRow = -1;
   playBtnPlaying = null;
   closeSugg();         // popup would otherwise point at removed textareas
-  $("segments-empty").hidden = ed.segments.length > 0 || readonly;
+  $("segments-empty").hidden = ed.segments.length > 0;
 
   ed.segments.forEach((seg, i) => {
     const row = document.createElement("div");
     row.className = "seg-row";
     row.dataset.index = i;
     // A reviewed caption is locked: no edits of any kind until unmarked.
-    const locked = readonly || !!seg.reviewed;
+    const locked = !!seg.reviewed;
 
     // Left rail: reviewed-check on top, sequence number under it.
     const lead = document.createElement("div");
@@ -1344,7 +1314,6 @@ function renderSegments() {
     check.className = "seg-check" + (seg.reviewed ? " done" : "");
     check.innerHTML = ICONS.check;
     check.title = seg.reviewed ? "Reviewed — click to unmark" : "Mark reviewed";
-    check.disabled = readonly;
     if (seg.reviewed) row.classList.add("reviewed");
     check.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1386,7 +1355,6 @@ function renderSegments() {
     text.className = "seg-text";
     text.rows = 1;
     text.value = seg.text;
-    text.disabled = readonly;
     text.readOnly = locked; // reviewed: text stays selectable but frozen
     if (!locked) {
       text.addEventListener("input", () => {
@@ -1417,7 +1385,7 @@ function renderSegments() {
     if (locked) btns.querySelectorAll("button").forEach((b) => { b.disabled = true; });
 
     row.append(lead, times, playBtn, text, btns);
-    if (!readonly) row.append(buildTrim(seg, i, row, startIn, endIn, locked));
+    row.append(buildTrim(seg, i, row, startIn, endIn, locked));
     row.addEventListener("click", (e) => {
       if (e.target === row || e.target === times) seekTo(seg.start);
     });
@@ -1465,6 +1433,19 @@ function insertAfter(i) {
   renderSegments();
   const rows = $("segments").children;
   if (rows[i + 1]) rows[i + 1].querySelector(".seg-text").focus();
+}
+
+/** First caption on an empty track — anchored at the current playhead. */
+function addFirstCaption() {
+  const player = $("player");
+  const t = player.currentTime || 0;
+  const dur = player.duration;
+  const end = isFinite(dur) ? Math.min(t + 2, dur) : t + 2;
+  ed.segments.push({ start: Math.round(t * 1000) / 1000, end: Math.max(end, t + 0.5), text: "" });
+  setDirty(true);
+  renderSegments();
+  const row = $("segments").children[0];
+  if (row) row.querySelector(".seg-text").focus();
 }
 
 const LOCKED_MSG = "Reviewed captions are locked — unmark the ✓ first";
@@ -1846,19 +1827,12 @@ function setupEditorControls() {
   $("track-delete-btn").addEventListener("click", deleteTrack);
 
   $("back-btn").addEventListener("click", showLibrary);
-  $("brand-home").addEventListener("click", () => { if (!viewEditor.hidden) showLibrary(); });
   $("rename-job-btn").addEventListener("click", renameJob);
   $("save-btn").addEventListener("click", () => saveSegments());
   setInterval(updateSaveState, 30000); // keep "Saved Xm ago" honest
   $("export-srt-btn").addEventListener("click", () => exportCaptions("srt"));
   $("export-vtt-btn").addEventListener("click", () => exportCaptions("vtt"));
-  $("cancel-btn").addEventListener("click", async () => {
-    if (!ed.jobId) return;
-    try {
-      await api(`/api/jobs/${ed.jobId}/cancel`, { method: "POST" });
-      toast("Canceling…");
-    } catch (err) { toast(err.message); }
-  });
+  $("seg-empty-add").addEventListener("click", addFirstCaption);
 
   document.addEventListener("keydown", (e) => {
     if (viewEditor.hidden) return;
@@ -1884,9 +1858,47 @@ function setupEditorControls() {
   });
 }
 
+/* ---------------- app shell: sidebar + theme ---------------- */
+
+const THEME_ORDER = ["system", "light", "dark"];
+const THEME_ICON = { system: () => ICONS.system, light: () => ICONS.sun, dark: () => ICONS.moon };
+const THEME_LABEL = { system: "System", light: "Light", dark: "Dark" };
+
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === "light" || t === "dark") root.setAttribute("data-theme", t);
+  else root.removeAttribute("data-theme");
+  const btn = $("theme-btn");
+  btn.innerHTML = THEME_ICON[t]();
+  btn.setAttribute("data-tip", `Theme: ${THEME_LABEL[t]}`);
+}
+
+function setupShell() {
+  const home = () => { if (!viewEditor.hidden) showLibrary(); };
+  $("side-logo").addEventListener("click", home);
+  $("side-logo").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); home(); }
+  });
+  $("nav-projects").addEventListener("click", home);
+  $("about-btn").addEventListener("click", () => {
+    uiConfirm("Subtitle Studio",
+      "A local subtitle editor. Import SRT/VTT or caption from scratch, edit against the media with multi-track review, ripple-shift timing, and phonetic Indic typing, then export SRT or VTT.\n\nEverything runs on this machine — only optional phonetic-typing lookups reach the internet.",
+      "Close");
+  });
+
+  let t = localStorage.getItem("theme");
+  if (!THEME_ORDER.includes(t)) t = "system";
+  applyTheme(t);
+  $("theme-btn").addEventListener("click", () => {
+    t = THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length];
+    localStorage.setItem("theme", t);
+    applyTheme(t);
+  });
+}
+
 function init() {
-  setupUpload();
-  setupImport();
+  setupShell();
+  setupNewProject();
   setupPlayer();
   setupTransport();
   setupEditorControls();

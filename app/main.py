@@ -1,4 +1,4 @@
-"""Auto Caption — local subtitle studio.
+"""Subtitle Studio — local subtitle editor.
 
 Run with:  uvicorn app.main:app  (see run.sh)
 """
@@ -14,16 +14,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import jobs, subtitles
-
-ALLOWED_MODELS = {"tiny", "base", "small", "medium", "large-v3"}
-LANGUAGE_RE = re.compile(r"^[a-z]{2,3}$")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -44,7 +41,7 @@ MEDIA_TYPES = {
     ".webm": "video/webm",
 }
 
-app = FastAPI(title="Auto Caption")
+app = FastAPI(title="Subtitle Studio")
 
 
 @app.middleware("http")
@@ -98,24 +95,15 @@ class TrackCreate(BaseModel):
     copy_from: int | None = None
 
 
-class TrackRename(BaseModel):
+class NameIn(BaseModel):
     name: str
 
 
-@app.patch("/api/jobs/{job_id}")
-def rename_job(job_id: str, body: TrackRename) -> dict:
-    _get_job_or_404(job_id)
-    name = re.sub(r"[\r\n\t]+", " ", body.name).strip()[:120]
-    if not name:
-        raise HTTPException(status_code=400, detail="Name can't be empty")
-    try:
-        return jobs.rename_job(job_id, name)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Job not found") from None
-
-
+# =====================================================================
 # Phonetic typing (Latin → Indic script) via Google Input Tools — the same
 # engine sites like indiatyping.com use. Word-level, cached in memory.
+# =====================================================================
+
 TRANSLIT_LANGS = {"kn", "hi", "ta", "te", "ml"}
 TRANSLIT_WORD_RE = re.compile(r"^[A-Za-z']{1,64}$")
 _translit_cache: dict[tuple[str, str], list[str]] = {}
@@ -224,12 +212,16 @@ def variants(body: TranslitIn) -> dict:
     return {"candidates": _variants_cache[key]}
 
 
+# =====================================================================
+# Projects
+# =====================================================================
+
 def _get_job_or_404(job_id: str) -> dict:
     if not jobs.JOB_ID_RE.match(job_id):
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail="Project not found")
     job = jobs.get_job(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail="Project not found")
     return job
 
 
@@ -239,34 +231,8 @@ def _safe_filename(name: str) -> str:
     return name[:200]
 
 
-@app.get("/")
-def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.post("/api/jobs")
-def create_job(
-    file: UploadFile = File(...),
-    model: str = Form("small"),
-    language: str = Form(""),
-) -> dict:
-    if model not in ALLOWED_MODELS:
-        raise HTTPException(status_code=400, detail=f"Unknown model {model!r}")
-    language = language.strip().lower()
-    lang: str | None = None
-    if language and language != "auto":
-        if not LANGUAGE_RE.match(language):
-            raise HTTPException(status_code=400, detail=f"Invalid language code {language!r}")
-        lang = language
-
-    job_id, filename = _store_upload(file)
-    job = jobs.create_job(job_id=job_id, filename=filename, media_name=filename,
-                          model=model, language=lang)
-    return {k: v for k, v in job.items() if k != "segments"}
-
-
 def _store_upload(file: UploadFile) -> tuple[str, str]:
-    """Save an uploaded media file under a fresh job id; returns (job_id, filename)."""
+    """Save an uploaded media file under a fresh project id; returns (id, filename)."""
     filename = _safe_filename(file.filename or "upload")
     job_id = jobs.new_job_id()
     upload_dir = jobs.UPLOADS_DIR / job_id
@@ -283,13 +249,16 @@ def _store_upload(file: UploadFile) -> tuple[str, str]:
 
 
 MAX_SUBTITLE_BYTES = 20 * 1024 * 1024
-MAX_SUBTITLE_FILES = 10
+MAX_SUBTITLE_FILES = 20
 
 
-def _parse_subtitle_uploads(uploads: list[UploadFile]) -> list[dict]:
-    """Each parseable file becomes {name, segments}; raises 400 if none parse."""
+def _parse_subtitle_uploads(uploads: list[UploadFile], *, require: bool) -> list[dict]:
+    """Each parseable file becomes {name, segments}. Raises 400 if `require`
+    and nothing parses; returns [] when no files were provided and not required."""
     parsed: list[dict] = []
     for sub in uploads[:MAX_SUBTITLE_FILES]:
+        if not sub or not (sub.filename or "").strip():
+            continue
         raw = sub.file.read(MAX_SUBTITLE_BYTES + 1)
         sub.file.close()
         if len(raw) > MAX_SUBTITLE_BYTES:
@@ -302,7 +271,7 @@ def _parse_subtitle_uploads(uploads: list[UploadFile]) -> list[dict]:
         if segments:
             stem = Path(_safe_filename(sub.filename or "subtitles")).stem
             parsed.append({"name": stem[:60] or f"Track {len(parsed) + 1}", "segments": segments})
-    if not parsed:
+    if require and not parsed:
         raise HTTPException(
             status_code=400,
             detail="No captions found — are those valid SRT or VTT files?",
@@ -310,29 +279,34 @@ def _parse_subtitle_uploads(uploads: list[UploadFile]) -> list[dict]:
     return parsed
 
 
-@app.post("/api/jobs/import")
-def import_job(
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.post("/api/jobs")
+def create_project(
     file: UploadFile = File(...),
-    subtitle: list[UploadFile] = File(...),
+    subtitle: list[UploadFile] = File(default=[]),
 ) -> dict:
-    tracks = _parse_subtitle_uploads(subtitle)
+    """Create a project. Subtitle files are optional — with none, the project
+    starts with a single blank track to caption from scratch."""
+    tracks = _parse_subtitle_uploads(subtitle, require=False)
     job_id, filename = _store_upload(file)
-    job = jobs.create_imported_job(
-        job_id=job_id, filename=filename, media_name=filename, tracks=tracks,
-    )
+    job = jobs.create_project(job_id=job_id, filename=filename, media_name=filename, tracks=tracks)
     return {k: v for k, v in job.items() if k != "tracks"} | {"tracks": job["tracks"]}
 
 
 @app.post("/api/jobs/{job_id}/tracks/import")
 def import_tracks(job_id: str, subtitle: list[UploadFile] = File(...)) -> dict:
     _get_job_or_404(job_id)
-    parsed = _parse_subtitle_uploads(subtitle)
+    parsed = _parse_subtitle_uploads(subtitle, require=True)
     created = []
     try:
         for t in parsed:
             created.append(jobs.add_track(job_id, t["name"], segments=t["segments"]))
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Project not found") from None
     return {"tracks": created}
 
 
@@ -344,6 +318,25 @@ def get_jobs() -> list[dict]:
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str) -> dict:
     return _get_job_or_404(job_id)
+
+
+@app.patch("/api/jobs/{job_id}")
+def rename_job(job_id: str, body: NameIn) -> dict:
+    _get_job_or_404(job_id)
+    name = re.sub(r"[\r\n\t]+", " ", body.name).strip()[:120]
+    if not name:
+        raise HTTPException(status_code=400, detail="Name can't be empty")
+    try:
+        return jobs.rename_job(job_id, name)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Project not found") from None
+
+
+@app.delete("/api/jobs/{job_id}")
+def delete_job(job_id: str) -> dict:
+    _get_job_or_404(job_id)
+    jobs.delete_job(job_id)
+    return {"ok": True}
 
 
 @app.put("/api/jobs/{job_id}/tracks/{track_id}/segments")
@@ -359,12 +352,10 @@ def put_segments(job_id: str, track_id: int, body: SegmentsIn) -> dict:
         seg["id"] = i + 1
     try:
         job = jobs.update_segments(job_id, track_id, cleaned)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="Track not found") from None
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail="Project not found")
     return {"ok": True, "segment_count": len(cleaned)}
 
 
@@ -377,23 +368,19 @@ def create_track(job_id: str, body: TrackCreate) -> dict:
     _get_job_or_404(job_id)
     try:
         track = jobs.add_track(job_id, _track_name_or_default(body.name), body.copy_from)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="Source track not found") from None
     return track
 
 
 @app.patch("/api/jobs/{job_id}/tracks/{track_id}")
-def patch_track(job_id: str, track_id: int, body: TrackRename) -> dict:
+def patch_track(job_id: str, track_id: int, body: NameIn) -> dict:
     _get_job_or_404(job_id)
     name = _track_name_or_default(body.name)
     if not name:
         raise HTTPException(status_code=400, detail="Track name can't be empty")
     try:
         track = jobs.rename_track(job_id, track_id, name)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="Track not found") from None
     return {"id": track["id"], "name": track["name"]}
@@ -408,22 +395,6 @@ def remove_track(job_id: str, track_id: int) -> dict:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError:
         raise HTTPException(status_code=404, detail="Track not found") from None
-    return {"ok": True}
-
-
-@app.post("/api/jobs/{job_id}/cancel")
-def cancel_job(job_id: str) -> dict:
-    _get_job_or_404(job_id)
-    if not jobs.request_cancel(job_id):
-        raise HTTPException(status_code=409, detail="Job is not running")
-    return {"ok": True}
-
-
-@app.delete("/api/jobs/{job_id}")
-def delete_job(job_id: str) -> dict:
-    _get_job_or_404(job_id)
-    # Always succeeds: a processing job is canceled and removed by the worker.
-    jobs.delete_job(job_id)
     return {"ok": True}
 
 
